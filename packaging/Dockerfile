@@ -25,6 +25,7 @@ RUN chmod 0755 debian/rules debian/postinst debian/prerm debian/postrm \
 
 FROM ubuntu:${UBUNTU_VERSION} AS verified
 COPY --from=builder /artifacts/ /artifacts/
+COPY VERSION /VERSION
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         python3 /artifacts/autobricks-dns_*.deb

@@ -4,7 +4,7 @@ mod config;
 mod control;
 mod dns;
 
-const PRODUCT_BANNER: &str = concat!(
+pub const PRODUCT_BANNER: &str = concat!(
     "Autobricks DNS ",
     env!("AUTOBRICKS_PRODUCT_VERSION"),
     " (C) Copyright 2026 Autobricks, Co. All Rights Reserved."
@@ -18,6 +18,23 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mode = match mode {
+        cli::Mode::Auto => match control::service_is_running() {
+            Ok(true) => {
+                cli::print_service_cli();
+                return;
+            }
+            Ok(false) => {
+                println!("{PRODUCT_BANNER}");
+                cli::Mode::Server
+            }
+            Err(error) => {
+                eprintln!("level=ERROR, component=autobricks-dns, result=failure, detail={error}");
+                std::process::exit(1);
+            }
+        },
+        mode => mode,
+    };
     if let cli::Mode::Command(command) = mode {
         if let Err(error) = cli::execute(command) {
             eprintln!("level=ERROR, component=autobricks-dns, result=failure, detail={error}");
@@ -25,7 +42,6 @@ fn main() {
         }
         return;
     }
-    println!("{PRODUCT_BANNER}");
     match app::run() {
         Ok(app::ExitReason::Stopped) => {}
         Ok(app::ExitReason::RestartRequested) => {

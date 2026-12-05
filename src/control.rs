@@ -57,6 +57,29 @@ pub fn restart() -> io::Result<()> {
     ensure_success(send(Request::Restart)?)
 }
 
+pub fn service_is_running() -> io::Result<bool> {
+    service_is_running_at(&socket_path())
+}
+
+fn service_is_running_at(path: &Path) -> io::Result<bool> {
+    match UnixStream::connect(path) {
+        Ok(stream) => {
+            drop(stream);
+            Ok(true)
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && path.exists() => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 fn send(request: Request) -> io::Result<Response> {
     let socket_path = socket_path();
     let mut stream = UnixStream::connect(socket_path)?;
@@ -99,7 +122,21 @@ fn prepare_socket(path: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("DNS control socket parent is missing"))?;
     fs::create_dir_all(parent)?;
     if path.exists() {
-        fs::remove_file(path)?;
+        match service_is_running_at(path) {
+            Ok(true) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "DNS control socket is already served by another process: {}",
+                        path.display()
+                    ),
+                ));
+            }
+            Ok(false) => {
+                fs::remove_file(path)?;
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(())
 }
@@ -228,6 +265,16 @@ mod tests {
     use crate::config::RecordType;
     use std::net::{IpAddr, Ipv4Addr};
 
+    fn socket_fixture(name: &str) -> io::Result<PathBuf> {
+        let directory = PathBuf::from("/tmp").join(format!(
+            "abdns-{name}-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        fs::create_dir_all(&directory)?;
+        Ok(directory.join("dns.sock"))
+    }
+
     fn fixture() -> io::Result<PathBuf> {
         let directory = std::env::temp_dir().join(format!(
             "autobricks-dns-control-{}-{:?}",
@@ -333,6 +380,55 @@ mod tests {
         fs::remove_dir_all(
             path.parent()
                 .ok_or_else(|| io::Error::other("fixture parent missing"))?,
+        )
+    }
+
+    #[test]
+    fn active_control_socket_is_never_removed() -> io::Result<()> {
+        let path = socket_fixture("active-socket")?;
+        let listener = UnixListener::bind(&path)?;
+
+        let error = match prepare_socket(&path) {
+            Ok(()) => return Err(io::Error::other("active socket accepted a second server")),
+            Err(error) => error,
+        };
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(path.exists());
+        drop(listener);
+        fs::remove_dir_all(
+            path.parent()
+                .ok_or_else(|| io::Error::other("socket fixture parent missing"))?,
+        )
+    }
+
+    #[test]
+    fn active_control_socket_selects_existing_service() -> io::Result<()> {
+        let path = socket_fixture("service-running")?;
+        let listener = UnixListener::bind(&path)?;
+
+        assert!(service_is_running_at(&path)?);
+
+        drop(listener);
+        fs::remove_dir_all(
+            path.parent()
+                .ok_or_else(|| io::Error::other("socket fixture parent missing"))?,
+        )
+    }
+
+    #[test]
+    fn stale_control_socket_is_removed_before_startup() -> io::Result<()> {
+        let path = socket_fixture("stale-socket")?;
+        let listener = UnixListener::bind(&path)?;
+        drop(listener);
+        assert!(path.exists());
+
+        prepare_socket(&path)?;
+
+        assert!(!path.exists());
+        fs::remove_dir_all(
+            path.parent()
+                .ok_or_else(|| io::Error::other("socket fixture parent missing"))?,
         )
     }
 }

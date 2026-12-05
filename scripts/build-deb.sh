@@ -33,7 +33,7 @@ case "$version" in
     ''|*[!0-9.]*) echo 'Invalid VERSION.' >&2; exit 1 ;;
 esac
 cat > "$context/debian/changelog" <<EOF
-autobricks-dns ($version-1) ${distribution}; urgency=medium
+autobricks-dns ($version) ${distribution}; urgency=medium
 
   * Package Autobricks DNS for Ubuntu ${ubuntu_version} ${architecture}.
 
@@ -44,7 +44,7 @@ docker build --platform "linux/$architecture" \
     --build-arg "UBUNTU_VERSION=$ubuntu_version" \
     --file "$context/packaging/Dockerfile" \
     --output "type=local,dest=$root/build" "$context"
-debian_package="$root/build/autobricks-dns_${version}-1_${architecture}.deb"
+debian_package="$root/build/autobricks-dns_${version}_${architecture}.deb"
 package="$root/build/autobricks-dns-${version}-ubuntu-${ubuntu_version}-${architecture}.deb"
 mv "$debian_package" "$package"
 (

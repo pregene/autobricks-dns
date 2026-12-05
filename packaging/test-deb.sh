@@ -2,11 +2,13 @@
 # Runs only inside the disposable Ubuntu build container.
 set -eu
 package=$1
+version=$(tr -d '\r\n' < /VERSION)
 config=/etc/autobricks/dns/autobricks-dns.ini
 state=/var/lib/autobricks/dns/records.ini
 service=/lib/systemd/system/autobricks-dns.service
 
 test "$(dpkg-deb -f "$package" Architecture)" = "$(dpkg --print-architecture)"
+test "$(dpkg-deb -f "$package" Version)" = "$version"
 dpkg -i "$package"
 test -x /usr/bin/autobricks/autobricks-dns
 test -L /usr/bin/autobricks-dns
@@ -17,6 +19,8 @@ test "$(stat -c '%U:%G:%a' "$config")" = root:autobricks-dns:640
 test "$(stat -c '%U:%G:%a' "$state")" = autobricks-dns:autobricks-dns:600
 systemd-analyze verify "$service"
 autobricks-dns --help
+test "$(autobricks-dns --version)" = "Autobricks DNS $version (C) Copyright 2026 Autobricks, Co. All Rights Reserved."
+export AUTOBRICKS_DNS_TEST_VERSION="$version"
 
 # Exercise the actual Linux executable as the service user without external DNS.
 cat > "$config" <<'EOF'
@@ -53,6 +57,15 @@ try:
         time.sleep(0.05)
     else:
         raise RuntimeError('Control socket did not become ready')
+    no_argument_output = subprocess.check_output(
+        ['runuser', '-u', 'nobody', '--', 'autobricks-dns'], text=True)
+    expected_banner = (
+        f"Autobricks DNS {os.environ['AUTOBRICKS_DNS_TEST_VERSION']} "
+        '(C) Copyright 2026 Autobricks, Co. All Rights Reserved.\n')
+    assert no_argument_output.startswith(expected_banner)
+    assert no_argument_output.count(expected_banner) == 1
+    assert 'Management CLI mode is active.' in no_argument_output
+    assert '\nUsage:\n' in no_argument_output
     question = b''.join(bytes([len(label)]) + label for label in b'package-test.internal'.split(b'.')) + b'\0'
     request = struct.pack('!6H', 0x1234, 0x0100, 1, 0, 0, 0) + question + struct.pack('!2H', 1, 1)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
